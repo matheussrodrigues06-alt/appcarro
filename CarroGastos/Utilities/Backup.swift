@@ -30,6 +30,9 @@ struct VehicleDTO: Codable {
     var fipeYearCode: String?
     var fipeModelName: String?
     var photoData: Data?
+    var tankCapacity: Double?
+    var ipvaDueDate: Date?
+    var licensingDueDate: Date?
 }
 
 struct ExpenseDTO: Codable {
@@ -47,6 +50,10 @@ struct ExpenseDTO: Codable {
     var referenceYear: Int?
     var notes: String
     var receiptData: Data?
+    var fineSeverityRaw: String?
+    var fineStatusRaw: String?
+    var fineNumber: String?
+    var dueDate: Date?
 }
 
 enum BackupService {
@@ -62,7 +69,9 @@ enum BackupService {
                         categoryRaw: e.categoryRaw, title: e.title, place: e.place, amount: e.amount,
                         date: e.date, odometer: e.odometer, liters: e.liters, fuelType: e.fuelType,
                         isFullTank: e.isFullTank, intervalKm: e.intervalKm, intervalMonths: e.intervalMonths,
-                        referenceYear: e.referenceYear, notes: e.notes, receiptData: e.receiptData
+                        referenceYear: e.referenceYear, notes: e.notes, receiptData: e.receiptData,
+                        fineSeverityRaw: e.fineSeverityRaw, fineStatusRaw: e.fineStatusRaw,
+                        fineNumber: e.fineNumber, dueDate: e.dueDate
                     )
                 },
                 monthlyBudget: v.monthlyBudget,
@@ -70,7 +79,10 @@ enum BackupService {
                 fipeModelCode: v.fipeModelCode,
                 fipeYearCode: v.fipeYearCode,
                 fipeModelName: v.fipeModelName,
-                photoData: v.photoData
+                photoData: v.photoData,
+                tankCapacity: v.tankCapacity,
+                ipvaDueDate: v.ipvaDueDate,
+                licensingDueDate: v.licensingDueDate
             )
         })
         let encoder = JSONEncoder()
@@ -118,6 +130,9 @@ enum BackupService {
             vehicle.fipeYearCode = dto.fipeYearCode ?? ""
             vehicle.fipeModelName = dto.fipeModelName ?? ""
             vehicle.photoData = dto.photoData
+            vehicle.tankCapacity = dto.tankCapacity ?? 0
+            vehicle.ipvaDueDate = dto.ipvaDueDate
+            vehicle.licensingDueDate = dto.licensingDueDate
             context.insert(vehicle)
 
             for e in dto.expenses {
@@ -134,6 +149,10 @@ enum BackupService {
                 expense.referenceYear = e.referenceYear
                 expense.notes = e.notes
                 expense.setReceipt(e.receiptData)
+                expense.fineSeverityRaw = e.fineSeverityRaw ?? ""
+                expense.fineStatusRaw = e.fineStatusRaw ?? ""
+                expense.fineNumber = e.fineNumber ?? ""
+                expense.dueDate = e.dueDate
                 context.insert(expense)
                 vehicle.expenses.append(expense)
                 expenseCount += 1

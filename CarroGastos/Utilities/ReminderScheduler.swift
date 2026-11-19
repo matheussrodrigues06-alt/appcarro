@@ -1,5 +1,6 @@
 import Foundation
 import UserNotifications
+import SwiftData
 
 /// Agenda notificações locais a partir dos dados dos carros.
 enum ReminderScheduler {
@@ -61,6 +62,36 @@ enum ReminderScheduler {
                     body: "IPVA ou licenciamento de \(Vehicle.currentYear) ainda não foi marcado como pago.",
                     date: fire
                 ))
+            }
+
+            // Vencimento de IPVA/licenciamento informado (7 dias antes e no dia)
+            for category in [ExpenseCategory.ipva, .licensing] where vehicle.payment(category, year: Vehicle.currentYear) == nil {
+                guard let due = vehicle.dueDate(for: category) else { continue }
+                for (offset, text) in [(-7, "vence em 7 dias"), (0, "vence hoje")] {
+                    guard let day = calendar.date(byAdding: .day, value: offset, to: due),
+                          let fire = atNine(day), fire > now else { continue }
+                    requests.append(request(
+                        id: "due-\(category.rawValue)-\(vehicle.uuid.uuidString)-\(offset)",
+                        title: "\(category.displayName) · \(vehicle.name)",
+                        body: "O \(category.displayName.lowercased()) \(text). Depois de pagar, registre no app.",
+                        date: fire
+                    ))
+                }
+            }
+
+            // Multas a pagar com vencimento (7 dias antes e no dia)
+            for fine in vehicle.unpaidFines where fine.fineStatus == .toPay {
+                guard let due = fine.dueDate else { continue }
+                for (offset, text) in [(-7, "vence em 7 dias"), (0, "vence hoje")] {
+                    guard let day = calendar.date(byAdding: .day, value: offset, to: due),
+                          let fire = atNine(day), fire > now else { continue }
+                    requests.append(request(
+                        id: "fine-\(fine.persistentModelID.hashValue)-\(offset)",
+                        title: "Multa · \(vehicle.name)",
+                        body: "\(fine.title.isEmpty ? "Multa" : fine.title) (\(fine.amount.brl)) \(text). Pagando até o vencimento você tem desconto.",
+                        date: fire
+                    ))
+                }
             }
 
             // Bateria perto do fim da vida útil (33 meses)

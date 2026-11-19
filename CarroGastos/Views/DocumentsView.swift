@@ -33,7 +33,7 @@ struct DocumentsView: View {
 
     private var extras: [Expense] {
         vehicle.documentExpenses(year: year)
-            .filter { $0.category != .ipva && $0.category != .licensing }
+            .filter { $0.category != .ipva && $0.category != .licensing && $0.category != .fine }
             .sorted { $0.date > $1.date }
     }
 
@@ -66,6 +66,9 @@ struct DocumentsView: View {
 
                 Section {
                     ObligationRow(vehicle: vehicle, category: .ipva, year: year) { open(.ipva) }
+                    if vehicle.payment(.ipva, year: year) == nil, year >= Vehicle.currentYear {
+                        DueDateRow(title: "Avisar vencimento do IPVA", date: dueBinding(\.ipvaDueDate))
+                    }
                     Button { sheet = .fipe } label: {
                         LabeledContent {
                             Text(vehicle.fipeValue > 0 ? vehicle.fipeValue.brl : "Buscar")
@@ -75,11 +78,16 @@ struct DocumentsView: View {
                     }
                     .foregroundStyle(.primary)
                     ObligationRow(vehicle: vehicle, category: .licensing, year: year) { open(.licensing) }
+                    if vehicle.payment(.licensing, year: year) == nil, year >= Vehicle.currentYear {
+                        DueDateRow(title: "Avisar vencimento do licenciamento", date: dueBinding(\.licensingDueDate))
+                    }
                 } header: {
                     Text("Obrigatórios")
                 } footer: {
-                    Text("Toque para registrar o pagamento e anexar o comprovante (ex.: CRLV-e). Com a FIPE informada, o app estima o IPVA.")
+                    Text("Toque para registrar o pagamento e anexar o comprovante. O CRLV-e (documento digital do carro) sai de graça no app Carteira Digital de Trânsito depois de pagar o licenciamento. Com a FIPE informada, o app estima o IPVA. As datas de vencimento mudam conforme o estado e o final da placa: confira no site do Detran.")
                 }
+
+                finesSection
 
                 Section("Extras do ano") {
                     ForEach(extras) { item in
@@ -87,7 +95,6 @@ struct DocumentsView: View {
                             .buttonStyle(.plain)
                     }
                     .onDelete(perform: deleteExtras)
-                    Button { sheet = .add(.fine) } label: { Label("Adicionar multa", systemImage: "plus.circle.fill") }
                     Button { sheet = .add(.insurance) } label: { Label("Adicionar seguro", systemImage: "plus.circle.fill") }
                     Button { sheet = .add(.fee) } label: { Label("Adicionar outra taxa", systemImage: "plus.circle.fill") }
                 }
@@ -103,6 +110,68 @@ struct DocumentsView: View {
                 }
             }
         }
+    }
+
+    // MARK: Multas
+
+    @ViewBuilder
+    private var finesSection: some View {
+        let fines = vehicle.fines
+        let unpaid = vehicle.unpaidFines
+        let points = vehicle.finePoints12Months
+        let limit = vehicle.finePointsLimit
+        Section {
+            HStack(spacing: 16) {
+                Gauge(value: Double(min(points, limit)), in: 0...Double(limit)) {
+                    EmptyView()
+                } currentValueLabel: {
+                    Text("\(points)").font(.rounded(14, .bold))
+                }
+                .gaugeStyle(.accessoryCircularCapacity)
+                .tint(points >= limit ? Color.danger : (Double(points) >= Double(limit) * 0.7 ? Color.warning : Color.success))
+                VStack(alignment: .leading, spacing: 3) {
+                    Text("\(points) de \(limit) pontos na CNH")
+                        .font(.rounded(16, .bold))
+                    Text("Últimos 12 meses. Com \(limit) pontos a CNH pode ser suspensa.")
+                        .font(.caption)
+                        .foregroundStyle(.secondary)
+                    if !unpaid.isEmpty {
+                        Text("A pagar: \(unpaid.reduce(0) { $0 + $1.amount }.brl) em \(unpaid.count) multa\(unpaid.count == 1 ? "" : "s")")
+                            .font(.caption.weight(.semibold))
+                            .foregroundStyle(Color.danger)
+                    }
+                }
+            }
+            .padding(.vertical, 6)
+
+            ForEach(fines) { fine in
+                Button { sheet = .edit(fine) } label: { FineRow(fine: fine) }
+                    .buttonStyle(.plain)
+            }
+            .onDelete { offsets in
+                let items = offsets.map { fines[$0] }
+                for item in items {
+                    vehicle.expenses.removeAll { $0 == item }
+                    context.delete(item)
+                }
+                try? context.save()
+            }
+            Button { sheet = .add(.fine) } label: { Label("Adicionar multa", systemImage: "plus.circle.fill") }
+        } header: {
+            Text("Multas")
+        } footer: {
+            Text("Os pontos contam só nas multas com gravidade informada. Multa em recurso não soma pontos até ser julgada.")
+        }
+    }
+
+    private func dueBinding(_ keyPath: ReferenceWritableKeyPath<Vehicle, Date?>) -> Binding<Date?> {
+        Binding(
+            get: { vehicle[keyPath: keyPath] },
+            set: {
+                vehicle[keyPath: keyPath] = $0
+                try? context.save()
+            }
+        )
     }
 
     private func open(_ category: ExpenseCategory) {
@@ -170,5 +239,73 @@ struct ObligationRow: View {
         var parts = ["Pago em \(payment.date.formatted(date: .numeric, time: .omitted))"]
         if !payment.title.isEmpty { parts.append(payment.title) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Liga/desliga o aviso de vencimento e escolhe a data.
+struct DueDateRow: View {
+    let title: String
+    @Binding var date: Date?
+
+    var body: some View {
+        Toggle(isOn: Binding(
+            get: { date != nil },
+            set: { on in date = on ? (date ?? Calendar.current.date(byAdding: .month, value: 1, to: .now)) : nil }
+        )) {
+            Label(title, systemImage: "bell.badge")
+                .font(.subheadline)
+        }
+        if let current = date {
+            DatePicker("Vence em", selection: Binding(get: { current }, set: { date = $0 }), displayedComponents: .date)
+                .font(.subheadline)
+        }
+    }
+}
+
+/// Linha de uma multa: infração, data, pontos, situação e valor.
+struct FineRow: View {
+    let fine: Expense
+
+    private var details: [String] {
+        var parts = [fine.date.formatted(date: .numeric, time: .omitted)]
+        if let severity = fine.fineSeverity { parts.append("\(severity.title) · \(severity.points) pts") }
+        if fine.fineStatus != .paid, let due = fine.dueDate {
+            parts.append("vence \(due.formatted(date: .numeric, time: .omitted))")
+        }
+        return parts
+    }
+
+    private var statusColor: Color {
+        switch fine.fineStatus {
+        case .toPay: Color.danger
+        case .appeal: Color.warning
+        case .paid: Color.success
+        }
+    }
+
+    var body: some View {
+        HStack(spacing: 12) {
+            IconTile(systemName: "exclamationmark.triangle.fill", color: Color.danger, size: 38)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(fine.title.isEmpty ? "Multa" : fine.title)
+                    .font(.rounded(15, .semibold))
+                    .lineLimit(1)
+                Text(details.joined(separator: " · "))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                    .lineLimit(1)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 3) {
+                Text(fine.amount.brl).font(.rounded(15, .semibold)).monospacedDigit()
+                Text(fine.fineStatus.title)
+                    .font(.system(size: 10, weight: .bold))
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(statusColor.opacity(0.15), in: Capsule())
+                    .foregroundStyle(statusColor)
+            }
+        }
+        .contentShape(Rectangle())
     }
 }

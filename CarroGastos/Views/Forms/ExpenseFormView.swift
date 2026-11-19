@@ -37,6 +37,12 @@ struct ExpenseFormView: View {
     @State private var recentPlaces: [String] = []
     @State private var photoItem: PhotosPickerItem?
     @State private var showingDelete = false
+    // Multa
+    @State private var fineSeverity: FineSeverity?
+    @State private var fineStatus: FineStatus = .toPay
+    @State private var fineNumber = ""
+    @State private var hasDueDate = false
+    @State private var dueDate = Calendar.current.date(byAdding: .day, value: 30, to: .now) ?? .now
     @State private var loaded = false
     @FocusState private var focus: Field?
 
@@ -84,6 +90,7 @@ struct ExpenseFormView: View {
                 case .fuel: fuelSections
                 case .maintenance: serviceSections
                 case .ipva, .licensing: obligationSections
+                case .fine: fineSections
                 default: genericSections
                 }
 
@@ -223,6 +230,48 @@ struct ExpenseFormView: View {
             } else if category == .licensing {
                 Text("Anexe o CRLV-e como comprovante para tê-lo sempre à mão.")
             }
+        }
+    }
+
+    @ViewBuilder
+    private var fineSections: some View {
+        Section {
+            TextField("Infração (ex.: excesso de velocidade)", text: $title)
+            amountRow("Valor (R$)")
+            Picker("Gravidade", selection: $fineSeverity) {
+                Text("Não sei").tag(FineSeverity?.none)
+                ForEach(FineSeverity.allCases) { severity in
+                    Text("\(severity.title) · \(severity.points) pontos").tag(FineSeverity?.some(severity))
+                }
+            }
+            DatePicker("Data da infração", selection: $date, displayedComponents: .date)
+            TextField("Local (opcional)", text: $place)
+            TextField("Nº do auto de infração (opcional)", text: $fineNumber)
+                .textInputAutocapitalization(.characters)
+                .autocorrectionDisabled()
+        } header: {
+            Text("Multa")
+        } footer: {
+            if let fineSeverity {
+                Text("Uma multa \(fineSeverity.title.lowercased()) soma \(fineSeverity.points) pontos na CNH.")
+            }
+        }
+
+        Section {
+            Picker("Situação", selection: $fineStatus) {
+                ForEach(FineStatus.allCases) { Text($0.title).tag($0) }
+            }
+            .pickerStyle(.segmented)
+            if fineStatus != .paid {
+                Toggle("Avisar antes do vencimento", isOn: $hasDueDate)
+                if hasDueDate {
+                    DatePicker("Vence em", selection: $dueDate, displayedComponents: .date)
+                }
+            }
+        } header: {
+            Text("Pagamento")
+        } footer: {
+            Text("Dica: pagando até o vencimento você tem 20% de desconto, ou 40% se aderir ao SNE (Sistema de Notificação Eletrônica) pelo app Carteira Digital de Trânsito, sem recorrer da multa.")
         }
     }
 
@@ -414,6 +463,13 @@ struct ExpenseFormView: View {
         intervalMonthsText = expense.intervalMonths.map(String.init) ?? ""
         notes = expense.notes
         receiptData = expense.receiptData
+        fineSeverity = expense.fineSeverity
+        fineStatus = expense.fineStatus
+        fineNumber = expense.fineNumber
+        if let due = expense.dueDate {
+            hasDueDate = true
+            dueDate = due
+        }
         receiptPreview = expense.receiptData.flatMap { UIImage(data: $0) }
         if let liters = expense.liters, liters > 0, expense.amount > 0, category == .fuel {
             priceText = (expense.amount / liters).formatted(.number.precision(.fractionLength(2...3)).grouping(.never))
@@ -442,6 +498,13 @@ struct ExpenseFormView: View {
         if category == .maintenance {
             target.intervalKm = intervalKmText.digitsOnly
             target.intervalMonths = intervalMonthsText.digitsOnly
+        }
+
+        if category == .fine {
+            target.fineSeverity = fineSeverity
+            target.fineStatus = fineStatus
+            target.fineNumber = fineNumber.trimmed
+            target.dueDate = fineStatus != .paid && hasDueDate ? dueDate : nil
         }
 
         if category.isDocument {

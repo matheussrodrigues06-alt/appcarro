@@ -50,11 +50,36 @@ struct HomeView: View {
             vehicle.payment(.ipva, year: year) == nil ? "IPVA" : nil,
             vehicle.payment(.licensing, year: year) == nil ? "licenciamento" : nil,
         ].compactMap { $0 }
-        if !missing.isEmpty {
-            let what = missing.joined(separator: " e ")
+        // Vencimento informado (IPVA/licenciamento) tem prioridade sobre o aviso genérico.
+        var dated: [String] = []
+        for category in [ExpenseCategory.ipva, .licensing] where vehicle.payment(category, year: year) == nil {
+            guard let due = vehicle.dueDate(for: category) else { continue }
+            let days = Calendar.current.dateComponents([.day], from: Calendar.current.startOfDay(for: .now),
+                                                       to: Calendar.current.startOfDay(for: due)).day ?? 0
+            guard days <= 30 else { dated.append(category.displayName); continue }
+            let when = days < 0 ? "venceu em \(due.formatted(date: .numeric, time: .omitted))"
+                : days == 0 ? "vence hoje" : "vence em \(due.formatted(date: .numeric, time: .omitted))"
+            items.append(AlertItem(id: "due-\(category.rawValue)", icon: category.icon,
+                                   color: days < 0 ? Color.danger : Color.warning,
+                                   title: "\(category.displayName) \(year) \(when)",
+                                   subtitle: "Já pagou? Toque para registrar o pagamento.", target: .documents))
+            dated.append(category.displayName)
+        }
+        let undated = missing.filter { name in !dated.contains { $0.lowercased() == name.lowercased() } }
+        if !undated.isEmpty {
+            let what = undated.joined(separator: " e ")
             items.append(AlertItem(id: "docs", icon: "doc.text.fill", color: Color.warning,
                                    title: "Documentação \(year)",
-                                   subtitle: "\(what.prefix(1).uppercased() + what.dropFirst()) de \(year) não \(missing.count > 1 ? "foram registrados" : "foi registrado"). Já pagou? Toque para registrar.",
+                                   subtitle: "\(what.prefix(1).uppercased() + what.dropFirst()) de \(year) não \(undated.count > 1 ? "foram registrados" : "foi registrado"). Já pagou? Toque para registrar.",
+                                   target: .documents))
+        }
+        let unpaid = vehicle.unpaidFines
+        if !unpaid.isEmpty {
+            let total = unpaid.reduce(0) { $0 + $1.amount }
+            let next = unpaid.compactMap(\.dueDate).min()
+            items.append(AlertItem(id: "fines", icon: "exclamationmark.triangle.fill", color: Color.danger,
+                                   title: unpaid.count == 1 ? "1 multa a pagar" : "\(unpaid.count) multas a pagar",
+                                   subtitle: "\(total.brl)" + (next.map { " · vence \($0.formatted(date: .numeric, time: .omitted))" } ?? "") + ". Toque para ver.",
                                    target: .documents))
         }
         return items
@@ -164,6 +189,8 @@ struct HomeView: View {
     /// Situação do carro em uma frase, sempre explicada e tocável.
     private func statusRow(_ items: [AlertItem]) -> some View {
         let status = vehicle.overallStatus
+        // Multa a pagar não muda o status do carro, mas o aviso precisa de cor de atenção.
+        let tint: Color = items.isEmpty ? Color.success : (status == .ok ? Color.warning : status.color)
         let text: String
         if items.isEmpty {
             text = "Tudo em dia: serviços e documentos"
@@ -176,8 +203,8 @@ struct HomeView: View {
             if !items.isEmpty { scrollToAlerts = true }
         } label: {
             HStack(spacing: 8) {
-                Image(systemName: items.isEmpty ? "checkmark.seal.fill" : status.icon)
-                    .foregroundStyle(items.isEmpty ? Color.success : status.color)
+                Image(systemName: items.isEmpty ? "checkmark.seal.fill" : (status == .ok ? "exclamationmark.circle.fill" : status.icon))
+                    .foregroundStyle(tint)
                 Text(text)
                     .font(.rounded(14, .semibold))
                     .foregroundStyle(.primary)
@@ -191,7 +218,7 @@ struct HomeView: View {
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 10)
-            .background((items.isEmpty ? Color.success : status.color).opacity(0.12),
+            .background(tint.opacity(0.12),
                         in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .contentShape(Rectangle())
         }

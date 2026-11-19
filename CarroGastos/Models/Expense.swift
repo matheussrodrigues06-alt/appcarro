@@ -23,6 +23,13 @@ final class Expense {
     @Attribute(.externalStorage) var receiptData: Data?
     /// Marca se há comprovante, sem precisar carregar a foto (listas mais leves).
     var hasReceiptStored: Bool = false
+    // Multas
+    var fineSeverityRaw: String = ""
+    var fineStatusRaw: String = ""
+    /// Número do auto de infração (opcional).
+    var fineNumber: String = ""
+    /// Vencimento (multa a pagar).
+    var dueDate: Date?
     var vehicle: Vehicle?
 
     init(category: ExpenseCategory = .other, amount: Double = 0, date: Date = .now) {
@@ -37,6 +44,17 @@ final class Expense {
     }
 
     var hasReceipt: Bool { hasReceiptStored }
+
+    var fineSeverity: FineSeverity? {
+        get { FineSeverity(rawValue: fineSeverityRaw) }
+        set { fineSeverityRaw = newValue?.rawValue ?? "" }
+    }
+
+    /// Multas antigas (sem situação) contam como pagas.
+    var fineStatus: FineStatus {
+        get { FineStatus(rawValue: fineStatusRaw) ?? .paid }
+        set { fineStatusRaw = newValue.rawValue }
+    }
 
     func setReceipt(_ data: Data?) {
         receiptData = data
@@ -84,5 +102,42 @@ final class Expense {
         if let odometer { parts.append(odometer.km) }
         if parts.isEmpty { parts.append(date.formatted(date: .abbreviated, time: .omitted)) }
         return parts.joined(separator: " · ")
+    }
+}
+
+/// Gravidade da multa e os pontos na CNH (Código de Trânsito Brasileiro).
+enum FineSeverity: String, CaseIterable, Identifiable {
+    case light, medium, serious, verySerious
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .light: "Leve"
+        case .medium: "Média"
+        case .serious: "Grave"
+        case .verySerious: "Gravíssima"
+        }
+    }
+
+    var points: Int {
+        switch self {
+        case .light: 3
+        case .medium: 4
+        case .serious: 5
+        case .verySerious: 7
+        }
+    }
+}
+
+enum FineStatus: String, CaseIterable, Identifiable {
+    case toPay, appeal, paid
+    var id: String { rawValue }
+
+    var title: String {
+        switch self {
+        case .toPay: "A pagar"
+        case .appeal: "Em recurso"
+        case .paid: "Paga"
+        }
     }
 }

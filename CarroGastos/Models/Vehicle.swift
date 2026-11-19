@@ -24,6 +24,9 @@ final class Vehicle {
     @Attribute(.externalStorage) var photoData: Data?
     /// Capacidade do tanque em litros (0 = não informada).
     var tankCapacity: Double = 0
+    /// Vencimentos do ano (para lembrar antes de vencer).
+    var ipvaDueDate: Date?
+    var licensingDueDate: Date?
     // Tabela FIPE automática (códigos da API pública)
     var fipeBrandCode: String = ""
     var fipeModelCode: String = ""
@@ -169,6 +172,40 @@ extension Vehicle {
 
     func documentExpenses(year: Int) -> [Expense] {
         expenses.filter { $0.category.isDocument && $0.effectiveYear == year }
+    }
+
+    var fines: [Expense] {
+        expenses.filter { $0.category == .fine }.sorted { $0.date > $1.date }
+    }
+
+    var unpaidFines: [Expense] { fines.filter { $0.fineStatus != .paid } }
+
+    /// Pontos na CNH nos últimos 12 meses (multas com gravidade informada, exceto em recurso).
+    var finePoints12Months: Int {
+        let limit = Calendar.current.date(byAdding: .month, value: -12, to: .now) ?? .distantPast
+        return fines
+            .filter { $0.date >= limit && $0.fineStatus != .appeal }
+            .compactMap { $0.fineSeverity?.points }
+            .reduce(0, +)
+    }
+
+    /// Limite de pontos para suspensão: 40 sem gravíssima, 30 com uma, 20 com duas ou mais (12 meses).
+    var finePointsLimit: Int {
+        let limit = Calendar.current.date(byAdding: .month, value: -12, to: .now) ?? .distantPast
+        let verySerious = fines.filter { $0.date >= limit && $0.fineSeverity == .verySerious && $0.fineStatus != .appeal }.count
+        switch verySerious {
+        case 0: return 40
+        case 1: return 30
+        default: return 20
+        }
+    }
+
+    func dueDate(for category: ExpenseCategory) -> Date? {
+        switch category {
+        case .ipva: ipvaDueDate
+        case .licensing: licensingDueDate
+        default: nil
+        }
     }
 
     var docsUpToDate: Bool { paidObligations(year: Vehicle.currentYear) == 2 }

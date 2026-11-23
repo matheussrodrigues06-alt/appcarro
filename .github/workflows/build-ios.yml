@@ -2,6 +2,7 @@ name: Build iOS (IPA sem assinatura)
 
 on:
   push:
+    branches: [main]
     paths-ignore:
       - 'data/**'
       - '.github/scripts/**'
